@@ -81,15 +81,15 @@ jobs:
             $cfgText = Get-Content -Raw $cfgPath
             if ($cfgText -notmatch 'name="Microsoft\.Identity\.Client"') {
               $msalVer = [System.Reflection.AssemblyName]::GetAssemblyName($msalDll).Version.ToString()
-              $redirect = @"
-      <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
-        <probing privatePath="lib\vsixpublisher;lib" />
-        <dependentAssembly>
-          <assemblyIdentity name="Microsoft.Identity.Client" publicKeyToken="0a613f4dd989e8ae" culture="neutral" />
-          <bindingRedirect oldVersion="0.0.0.0-$msalVer" newVersion="$msalVer" />
-        </dependentAssembly>
-      </assemblyBinding>
-"@
+              $redirect = @(
+                '      <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">',
+                '        <probing privatePath="lib\vsixpublisher;lib" />',
+                '        <dependentAssembly>',
+                '          <assemblyIdentity name="Microsoft.Identity.Client" publicKeyToken="0a613f4dd989e8ae" culture="neutral" />',
+                "          <bindingRedirect oldVersion=`"0.0.0.0-$msalVer`" newVersion=`"$msalVer`" />",
+                '        </dependentAssembly>',
+                '      </assemblyBinding>'
+              ) -join "`n"
               $cfgText = $cfgText -replace '</runtime>', "$redirect`n  </runtime>"
               Set-Content -Path $cfgPath -Value $cfgText -NoNewline
             }
