@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [ master ]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish built VSIX to Visual Studio Marketplace'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # create a GitHub Release (with the VSIX attached) on v* tags
@@ -51,11 +57,11 @@ jobs:
         with:
           files: ${{ steps.vsix.outputs.path }}
 
-      # On a vX.Y.Z tag, publish to the Visual Studio Marketplace via VsixPublisher.
+      # On a vX.Y.Z tag (or manual dispatch with publish=true), publish to the Visual Studio Marketplace via VsixPublisher.
       # Requires the repo secret VS_MARKETPLACE_PAT (Azure DevOps PAT, scope: Marketplace > Manage,
       # all accessible organizations). Skipped automatically if the secret is absent.
       - name: Publish to VS Marketplace
-        if: startsWith(github.ref, 'refs/tags/v') && env.VS_MARKETPLACE_PAT != ''
+        if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true) && env.VS_MARKETPLACE_PAT != ''
         shell: pwsh
         run: |
           $installPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -64,8 +70,33 @@ jobs:
             $publisher = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter VsixPublisher.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
           }
           if (-not $publisher) { throw "VsixPublisher.exe not found on the runner." }
+          # Work around VS 18 shipping lib\Microsoft.Identity.Client.dll 4.87.0.0 without a bindingRedirect from 4.85.2.0.
+          $tmpPubDir = Join-Path $env:RUNNER_TEMP 'vsixpub'
+          if (Test-Path $tmpPubDir) { Remove-Item -Recurse -Force $tmpPubDir }
+          Copy-Item -Recurse -Force (Split-Path $publisher) $tmpPubDir
+          $publisher = Join-Path $tmpPubDir 'VsixPublisher.exe'
+          $msalDll = Join-Path $tmpPubDir 'lib\Microsoft.Identity.Client.dll'
+          $cfgPath = "$publisher.config"
+          if ((Test-Path $msalDll) -and (Test-Path $cfgPath)) {
+            $cfgText = Get-Content -Raw $cfgPath
+            if ($cfgText -notmatch 'name="Microsoft\.Identity\.Client"') {
+              $msalVer = [System.Reflection.AssemblyName]::GetAssemblyName($msalDll).Version.ToString()
+              $redirect = @"
+      <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
+        <probing privatePath="lib\vsixpublisher;lib" />
+        <dependentAssembly>
+          <assemblyIdentity name="Microsoft.Identity.Client" publicKeyToken="0a613f4dd989e8ae" culture="neutral" />
+          <bindingRedirect oldVersion="0.0.0.0-$msalVer" newVersion="$msalVer" />
+        </dependentAssembly>
+      </assemblyBinding>
+"@
+              $cfgText = $cfgText -replace '</runtime>', "$redirect`n  </runtime>"
+              Set-Content -Path $cfgPath -Value $cfgText -NoNewline
+            }
+          }
           Write-Host "Using $publisher"
           & $publisher publish `
             -payload "${{ steps.vsix.outputs.path }}" `
             -publishManifest "publishManifest.json" `
             -personalAccessToken $env:VS_MARKETPLACE_PAT
+          if ($LASTEXITCODE -ne 0) { throw "VsixPublisher failed with exit code $LASTEXITCODE" }
