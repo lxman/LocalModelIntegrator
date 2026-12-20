@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: write   # create a GitHub Release (with the VSIX attached) on v* tags
+  id-token: write   # request OIDC token for Visual Studio Marketplace Trusted Publishing
 
 jobs:
   build:
@@ -23,7 +24,6 @@ jobs:
     env:
       PROJECT: src/LocalModelIntegrator/LocalModelIntegrator.csproj
       CONFIGURATION: Release
-      VS_MARKETPLACE_PAT: ${{ secrets.VS_MARKETPLACE_PAT }}
     steps:
       - uses: actions/checkout@v6
 
@@ -57,11 +57,11 @@ jobs:
         with:
           files: ${{ steps.vsix.outputs.path }}
 
-      # On a vX.Y.Z tag (or manual dispatch with publish=true), publish to the Visual Studio Marketplace via VsixPublisher.
-      # Requires the repo secret VS_MARKETPLACE_PAT (Azure DevOps PAT, scope: Marketplace > Manage,
-      # all accessible organizations). Skipped automatically if the secret is absent.
+      # On a vX.Y.Z tag (or manual dispatch with publish=true), publish to the Visual Studio Marketplace
+      # via VsixPublisher using OIDC Trusted Publishing (requires a Marketplace Trusted Publishing policy
+      # matching this repository and workflow).
       - name: Publish to VS Marketplace
-        if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true) && env.VS_MARKETPLACE_PAT != ''
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
         shell: pwsh
         run: |
           $installPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -98,5 +98,5 @@ jobs:
           & $publisher publish `
             -payload "${{ steps.vsix.outputs.path }}" `
             -publishManifest "publishManifest.json" `
-            -personalAccessToken $env:VS_MARKETPLACE_PAT
+            -oidc
           if ($LASTEXITCODE -ne 0) { throw "VsixPublisher failed with exit code $LASTEXITCODE" }
